@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+
+# Virtual environments
+.env
+.venv
+env/
+venv/
+
+# Distribution / packaging
+dist/
+build/
+*.egg-info/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Model weights
+*.pt
+*.pth
+*.onnx
+
+# Training outputs
+work_dirs/
+runs/
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
