@@ -1,0 +1,67 @@
+# =========================================
+# RT-DETR 评估配置
+# =========================================
+#
+# 运行：
+#   python eval.py
+#
+# 说明：
+#   - 用于在验证集上评估已训练好的模型，输出 mAP50、mAP50-95 等指标。
+#   - 所有路径均支持绝对路径或相对于仓库根目录的相对路径。
+# =========================================
+
+# =====================
+# 模型配置
+# =====================
+model:
+  # 模型结构配置文件路径（相对于仓库根目录）
+  # 备选：
+  #   ultralytics/cfg/models/rt-detr/rtdetr-r18.yaml  （轻量）
+  #   ultralytics/cfg/models/rt-detr/rtdetr-SEA.yaml  （SEA 增强版）
+  #   ultralytics/cfg/models/rt-detr/rtdetr-p2.yaml   （P2 版本）
+  yaml_path: ultralytics/cfg/models/rt-detr/rtdetr-SEA.yaml
+
+  # 要评估的权重文件路径
+  # 备选：
+  #   "work_dirs/rtdetr_l/best_map50.pt"  - 使用早停保存的最佳 mAP50 权重
+  #   "runs/detect/train/weights/best.pt" - 使用 Ultralytics 默认保存的最优权重
+  #   "rtdetr-l.pt"                       - 使用官方预训练权重（用于 baseline 评估）
+  weights: "work_dirs/rtdetr_l/best_map50.pt"
+
+# =====================
+# 评估参数
+# =====================
+eval:
+  # 验证数据集配置文件路径（由 prepare_data.py 生成的 data.yaml）
+  # 备选：你的数据集 data.yaml 绝对路径或相对路径
+  data: "/3250609009/workspace/data/rail/big_2k_coco_processed_ultra/data.yaml"
+
+  # 评估图像尺寸（像素），建议与训练时的 imgsz 保持一致
+  # 备选：640（推荐）, 1280, 1536
+  imgsz: 640
+
+  # 评估批次大小
+  # 备选：4, 8（显存充足时可增大以加速）, 16
+  batch: 8
+
+  # 运行设备：GPU ID 或 "cpu"
+  # 备选："0"（单卡 GPU 0）, "0,1"（多卡）, "cpu"
+  device: "0"
+
+  # 置信度阈值（低于此值的预测框会被过滤）
+  # 备选：
+  #   0.001 - 评估时通常设置极低，以计算完整的 PR 曲线
+  #   0.25  - 可视化/推理时常用
+  conf: 0.001
+
+  # NMS IoU 阈值（高于此值的重叠框会被合并）
+  # 备选：0.5（宽松）, 0.7（推荐用于评估）, 0.65
+  iou: 0.7
+
+  # 是否将评估结果保存为 COCO 格式的 JSON 文件（用于 COCO API 评测）
+  # 备选：true（需要提交到竞赛时使用）, false（日常评估不需要）
+  save_json: false
+
+  # 是否保存评估结果图（PR 曲线、混淆矩阵等）
+  # 备选：true（推荐，便于直观查看评估结果）, false
+  plots: true

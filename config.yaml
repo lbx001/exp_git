@@ -1,0 +1,303 @@
+# =========================================
+# RT-DETR 训练配置（自定义 COCO 数据集）
+# =========================================
+#
+# 目标：
+#   1) 数据准备：合并 train/test/valid -> 去重(.rf.) -> 抽样 -> 0.8/0.2 划分
+#   2) 数据准备：裁剪为 1536x1536，并同步修正 bbox；过滤小框/指定类别
+#   3) 训练：自动保存配置、保存控制台日志、早停(监控 mAP50)、保存 best_map50 权重
+#
+# 运行：
+#   python train.py
+#   python eval.py
+#
+# 说明：
+#   - 本项目会把 config.yaml 的"最终生效版本"复制到 work_dir 的 run 目录下，便于复现实验。
+#   - 对于 Roboflow 导出的 COCO 数据，文件名通常含有 ".rf."，
+#     例如 abc.rf.xxxx.jpg 表示同一原图的不同增强版本。
+#     我们用 dedup_delim 分组，只保留每组 1 张。
+# =========================================
+
+# =====================
+# 项目级配置
+# =====================
+project:
+  # 项目名称：用于日志/输出目录标识（Ultralytics 的 name）
+  name: rtdetr
+
+  # 训练输出目录（Ultralytics 的 project）
+  # 会在 project/name 下生成 run，例如：work_dirs/rtdetr_l/rtdetr_train_20260129_120000
+  work_dir: work_dirs/rtdetr_l
+
+  # 全局随机种子：影响数据抽样/切分/初始化等（保持固定便于复现）
+  # 备选：0（不固定）, 42, 123
+  seed: 237
+
+# =====================
+# 数据集配置
+# =====================
+dataset:
+  # 原始数据根目录（Roboflow 导出的数据放这里）
+  # 典型结构：
+  #   input_root/
+  #     train/_annotations.coco.json + images
+  #     valid/_annotations.coco.json + images
+  #     test/_annotations.coco.json + images
+  input_root: /3250609009/workspace/data/rail/railyolo11/big_2k_coco
+
+  # 处理后数据输出目录
+  # 会自动生成 train/images, train/labels, val/images, val/labels, data.yaml
+  output_root: /3250609009/workspace/data/rail/big_2k_coco_processed_ultra
+
+  # 是否在训练前自动执行数据准备（merge+dedup+sample+split）
+  # 备选：true（训练前自动处理数据）, false（跳过，直接使用已处理好的数据）
+  auto_prepare: false
+
+  # 是否强制重新生成（true 会忽略已存在的 processed 数据并重新处理）
+  # 备选：true（强制重建）, false（若已存在则跳过）
+  force_rebuild: false
+
+  # 训练集比例（train/val 切分比例），范围 (0, 1)
+  # 备选：0.7（更多验证数据）, 0.9（更多训练数据）
+  train_ratio: 0.8
+
+  # 数据切分/抽样随机种子（默认使用 project.seed 的值）
+  # 备选：任意整数，与 project.seed 保持一致便于复现
+  split_seed: 237
+
+  # 抽样比例：
+  #   - 1.0 表示不抽样，使用全部"去重后"图像
+  #   - 0.1 表示仅使用 10% 的"去重后"图像（适合快速调试/验证流程）
+  # 注意：抽样在去重之后执行，且至少会保留 2 张图以保证能够切分 train/val。
+  # 备选：0.1（调试用）, 0.5（使用半量数据）, 1.0（全量）
+  sample_ratio: 1.0
+
+  # 去重分隔符：Roboflow 通常会在文件名中添加".rf."后缀
+  # 例如：abc.rf.123.jpg 与 abc.rf.456.jpg 会被视为同一原图的不同增强版本
+  # 程序会按该分隔符取前缀进行分组，然后每组只保留 1 张
+  # 备选：".rf."（Roboflow 默认）, ""（不去重）
+  dedup_delim: ".rf."
+
+  # 在 input_root 下搜索 COCO 标注文件的 glob（递归）
+  # 你可以按需增加：例如 '**/*.coco.json'
+  annotation_globs:
+    - '**/_annotations.coco.json'
+    - '**/*.coco.json'
+
+# =====================
+# 类别过滤（可选）
+# =====================
+  # Roboflow 有时会带一个"多余类别"（例如 id=0 name="1"）。
+  # 如果你确定只训练 3 类，通常可：
+  #   - whitelist: [1,2,3]
+  #   - blacklist: [0]
+  #
+  # 说明：
+  #   - whitelist 非空时：只保留 whitelist 里的类别（blacklist 会被忽略）
+  #   - whitelist 为空时：会排除 blacklist 里的类别
+
+  # 按类别 ID 白名单过滤
+  # 备选：[]（不使用白名单，使用 blacklist 排除）, [1, 2, 3]（只保留这三类）
+  category_id_whitelist: [1, 2, 3]
+
+  # 按类别 ID 黑名单过滤（whitelist 非空时此项被忽略）
+  # 备选：[0]（排除 id=0 的多余类别）, []（不排除任何类别）
+  category_id_blacklist: [0]
+
+  # 按类别名黑名单过滤（大小写敏感）
+  # 备选：['bad_class_name'], []（不按名称过滤）
+  category_name_blacklist: []
+
+  # 每张图最多保留多少个框（超过就截断，按 area 从大到小保留）
+  # 备选：100, 300（按数据集实际情况调整）
+  max_ann_per_image: 200
+
+# =====================
+# 裁剪与小目标过滤
+# =====================
+  # 你的原图是 2048x1536，但 RT-DETR 默认用正方形 imgsz。
+  # 为了尽可能"保持原始高度分辨率"，我们在数据准备阶段把图片裁剪成 1536x1536：
+  #   - 默认 mode=center：左右各裁掉 (2048-1536)/2=256 像素
+  #   - 裁剪后 bbox 会自动平移+裁剪到窗口内；完全在窗口外的框会被丢弃
+  #   - 如果你后续想改成"左裁/右裁/随机裁剪"，直接改 mode 即可
+  crop:
+    # 是否启用裁剪（false 时跳过裁剪步骤，原图直接使用）
+    # 备选：true（推荐，适配 RT-DETR 正方形输入）, false（不裁剪）
+    enabled: true
+
+    # 目标正方形边长（像素）
+    # 备选：1280（显存压力更小，但分辨率更低）, 1024
+    size: 1536
+
+    # 裁剪方式
+    # 备选：
+    #   center - 居中裁剪（默认，左右各裁掉相同像素）
+    #   left   - 从左侧开始裁剪
+    #   right  - 从右侧开始裁剪
+    #   random - 随机起始位置（配合 seed 保持可复现）
+    mode: center
+
+    # random 模式的随机种子（保证可复现）；center/left/right 时无影响
+    # 备选：任意整数
+    seed: 237
+
+  # 过滤掉过小的框（像素面积）
+  # 例如 25 表示：宽*高 < 25 的框会被丢弃（约等于小于 5x5 像素）
+  # 备选：
+  #   0   - 不做过滤
+  #   25  - 过滤 5x5 以下小框
+  #   100 - 过滤 10x10 以下小框
+  min_box_area: 25
+
+# =====================
+# 模型配置
+# =====================
+model:
+  # 模型结构配置文件路径（相对于仓库根目录）
+  # 备选：
+  #   ultralytics/cfg/models/rt-detr/rtdetr-r18.yaml  （轻量，适合资源受限）
+  #   ultralytics/cfg/models/rt-detr/rtdetr-SEA.yaml  （SEA 增强版）
+  #   ultralytics/cfg/models/rt-detr/rtdetr-p2.yaml   （P2 版本）
+  yaml_path: ultralytics/cfg/models/rt-detr/rtdetr-SEA.yaml
+
+  # 预训练权重路径，空字符串表示从头训练
+  # 备选：
+  #   ""                                  - 从头训练（不加载预训练权重）
+  #   "rtdetr-l.pt"                       - 加载官方预训练权重
+  #   "work_dirs/rtdetr_l/best_map50.pt"  - 继续从某次训练的最优权重开始
+  pretrained_weights: ""
+
+# =====================
+# 训练超参数
+# =====================
+train:
+  # 最大训练轮数
+  # 备选：100（快速验证）, 200, 500（长时间训练）
+  epochs: 300
+
+  # 每次迭代的批次大小
+  # 4090 24GB 显存参考值：
+  #   imgsz=640  -> batch=8~16
+  #   imgsz=1536 -> batch=2~4
+  # 备选：2, 8, 16
+  batch: 4
+
+  # 训练图像尺寸（像素），RT-DETR 使用正方形输入
+  # 备选：640（推荐，性能与速度平衡）, 1280, 1536
+  imgsz: 640
+
+  # 数据加载并行进程数
+  # 备选：0（不使用多进程，调试时用）, 4, 8
+  workers: 4
+
+  # 训练设备：GPU ID 或 "cpu"
+  # 备选："0"（单卡 GPU 0）, "0,1"（多卡）, "cpu"
+  device: "0"
+
+  # 优化器类型
+  # 备选：AdamW（推荐，适合 RT-DETR）, Adam, SGD
+  optimizer: AdamW
+
+  # 初始学习率
+  # 备选：0.001（SGD 默认）, 0.0001（AdamW 推荐）, 0.00005
+  lr0: 0.0001
+
+  # 最终学习率因子（最终 lr = lr0 * lrf）
+  # 备选：0.001, 0.01, 0.1
+  lrf: 0.01
+
+  # SGD 动量（仅在 optimizer=SGD 时有效）
+  # 备选：0.937（Ultralytics 默认）, 0.9
+  momentum: 0.9
+
+  # 权重衰减（L2 正则化）
+  # 备选：0.0005（更强正则）, 0.00005（更弱正则）
+  weight_decay: 0.0001
+
+  # 学习率预热轮数
+  # 备选：0（不预热）, 3, 10
+  warmup_epochs: 5
+
+  # 预热阶段的动量目标值
+  # 备选：0.8（Ultralytics 默认）
+  warmup_momentum: 0.8
+
+  # 预热阶段偏置层的初始学习率
+  # 备选：0.1（Ultralytics 默认）
+  warmup_bias_lr: 0.1
+
+  # 是否使用余弦退火学习率调度
+  # 备选：true（推荐，训练后期学习率平滑下降）, false（线性退火）
+  cos_lr: true
+
+  # 早停耐心值：连续多少 epoch mAP50 无改善就停止训练
+  # 备选：30（更快停止）, 100（更耐心）, 0（禁用早停）
+  patience: 50
+
+  # 是否将数据缓存到内存/磁盘（加速训练但占用内存）
+  # 备选：false（不缓存，适合大数据集）, "ram"（缓存到内存）, "disk"（缓存到磁盘）
+  cache: false
+
+  # 是否使用混合精度训练（AMP）
+  # 备选：true（推荐，可节省显存并加速）, false
+  amp: true
+
+  # =====================
+  # 数据增强参数
+  # =====================
+  augment:
+    # HSV 色调增强幅度（0~1）
+    # 备选：0.0（不增强）, 0.015（轻微）, 0.1（较强）
+    hsv_h: 0.015
+
+    # HSV 饱和度增强幅度（0~1）
+    # 备选：0.0（不增强）, 0.4, 0.7
+    hsv_s: 0.7
+
+    # HSV 明度增强幅度（0~1）
+    # 备选：0.0（不增强）, 0.2, 0.4
+    hsv_v: 0.4
+
+    # 随机旋转角度范围（度），0 表示不旋转
+    # 备选：0.0（不旋转）, 5.0, 10.0
+    degrees: 0.0
+
+    # 随机平移比例（相对图像尺寸）
+    # 备选：0.0（不平移）, 0.1, 0.2
+    translate: 0.1
+
+    # 随机缩放范围（0.5 表示可缩放到原尺寸的 50%~150%）
+    # 备选：0.0（不缩放）, 0.3, 0.5
+    scale: 0.5
+
+    # 随机错切角度范围（度）
+    # 备选：0.0（不错切）, 2.0
+    shear: 0.0
+
+    # 透视变换系数（0 表示不变换）
+    # 备选：0.0（不变换）, 0.0005
+    perspective: 0.0
+
+    # 垂直翻转概率（0~1）
+    # 备选：0.0（不翻转，适合有方向性的目标）, 0.5
+    flipud: 0.0
+
+    # 水平翻转概率（0~1）
+    # 备选：0.0（不翻转）, 0.5（推荐）
+    fliplr: 0.5
+
+    # Mosaic 增强概率（0~1）
+    # 备选：0.0（不使用）, 0.5, 1.0（全部使用）
+    mosaic: 1.0
+
+    # Mixup 增强概率（0~1）
+    # 备选：0.0（不使用，通常对小目标效果有限）, 0.1
+    mixup: 0.0
+
+    # Copy-Paste 增强概率（0~1）
+    # 备选：0.0（不使用）, 0.1, 0.3
+    copy_paste: 0.0
+
+    # 随机擦除增强概率（0~1）
+    # 备选：0.0（不使用）, 0.4
+    erasing: 0.0
